@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Watch Together</title>
+<!-- shortcut: uses the free PeerJS cloud signalling server and Google STUN only; some mobile-data/strict networks need a TURN server, add one to ICE below if viewers stay on "Connecting" -->
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+  :root { color-scheme: dark; --bg:#0d0f12; --panel:#171a20; --line:#2a2f38; --text:#e8eaed; --muted:#9aa0a6; --accent:#4f8cff; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:720px; margin:0 auto; padding:24px 16px; }
+  h1 { font-size:1.5rem; margin:0 0 4px; }
+  p { color:var(--muted); margin:0 0 16px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  button { font:inherit; border:0; border-radius:8px; padding:12px 18px; background:var(--accent); color:#fff; cursor:pointer; min-height:44px; }
+  button.secondary { background:#2a2f38; }
+  button:disabled { opacity:.5; cursor:default; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  input[readonly] { flex:1 1 240px; min-width:0; font:inherit; padding:10px; border-radius:8px; border:1px solid var(--line); background:#0d0f12; color:var(--text); }
+  #status { font-size:.95rem; color:var(--muted); margin-top:12px; }
+  ol { color:var(--muted); padding-left:20px; margin:8px 0 0; }
+  #stage { position:fixed; inset:0; background:#000; display:none; }
+  #stage video { width:100%; height:100%; object-fit:contain; background:#000; }
+  #tap { position:absolute; inset:0; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,.6); }
+  #fs { position:absolute; right:12px; bottom:calc(12px + env(safe-area-inset-bottom)); opacity:.7; }
+  #vstatus { position:absolute; left:0; right:0; top:40%; text-align:center; color:var(--muted); padding:0 16px; }
+  #preview { width:100%; border-radius:8px; background:#000; margin-top:12px; display:none; }
+</style>
+</head>
+<body>
+<main id="hostView">
+  <h1>Watch Together</h1>
+  <p>Share a tab or your screen, with sound, to anyone with the link. Viewers don't need an account.</p>
+
+  <div class="card">
+    <div class="row">
+      <button id="startBtn">Start sharing</button>
+      <button id="stopBtn" class="secondary" disabled>Stop</button>
+    </div>
+    <div class="row" id="linkRow" style="display:none;margin-top:12px">
+      <input id="link" readonly aria-label="Viewer link">
+      <button id="copyBtn" class="secondary">Copy link</button>
+      <button id="shareBtn" class="secondary" hidden>Share…</button>
+    </div>
+    <div id="status" role="status">Not sharing.</div>
+    <video id="preview" muted playsinline autoplay></video>
+  </div>
+
+  <div class="card">
+    <strong>For sound</strong>
+    <ol>
+      <li>Use Chrome or Edge on a laptop or desktop to host.</li>
+      <li>In the picker, choose a <b>Chrome tab</b> (or <b>Entire screen</b> on Windows).</li>
+      <li>Turn on <b>Share tab audio</b> / <b>Share system audio</b>.</li>
+    </ol>
+    <p style="margin:12px 0 0">Phones and tablets can watch, but mobile browsers can't host. DRM-protected streaming services show black: that's their copy protection.</p>
+  </div>
+</main>
+
+<div id="stage">
+  <video id="remote" playsinline autoplay></video>
+  <div id="vstatus">Connecting…</div>
+  <div id="tap"><button id="tapBtn">Tap to watch with sound</button></div>
+  <button id="fs" class="secondary" aria-label="Full screen">⛶</button>
+</div>
+
+<script>
+const ICE = { config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] } };
+const PREFIX = 'wt-';
+const $ = id => document.getElementById(id);
+const room = new URLSearchParams(location.search).get('room');
+
+// Keep the screen awake for the whole session; the lock drops when the tab hides, so re-take it on return.
+let wakeLock = null, wantAwake = false;
+async function keepAwake() {
+  wantAwake = true;
+  try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wantAwake) keepAwake(); });
+
+room ? viewer(room) : host();
+
+function host() {
+  let peer, stream;
+  const viewers = new Map(); // viewer peer id -> MediaConnection
+  const status = t => $('status').textContent = t;
+  const count = () => status(`Sharing live · ${viewers.size} watching`);
+
+  $('startBtn').onclick = async () => {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia)
+      return status('This browser can\'t share its screen. Host from Chrome or Edge on a laptop or desktop.');
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: 30 },
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        systemAudio: 'include', selfBrowserSurface: 'exclude'
+      });
+    } catch (e) { return status('Sharing cancelled.'); }
+
+    $('preview').srcObject = stream; $('preview').style.display = 'block';
+    stream.getVideoTracks()[0].addEventListener('ended', stop);
+    $('startBtn').disabled = true; $('stopBtn').disabled = false;
+    keepAwake();
+    status('Creating link…');
+
+    const id = PREFIX + crypto.getRandomValues(new Uint32Array(2)).join('').slice(0, 12);
+    peer = new Peer(id, ICE);
+    peer.on('open', () => {
+      const url = location.origin + location.pathname + '?room=' + id.slice(PREFIX.length);
+      $('link').value = url; $('linkRow').style.display = 'flex';
+      $('shareBtn').hidden = !navigator.share;
+      stream.getAudioTracks().length ? count()
+        : status('Live, but no sound captured. Stop, then pick a tab and turn on "Share tab audio".');
+    });
+    // Viewer opens a data connection; host answers by calling it with the stream.
+    peer.on('connection', conn => {
+      conn.on('open', () => {
+        const call = peer.call(conn.peer, stream);
+        viewers.set(conn.peer, call); count();
+        const drop = () => { if (viewers.delete(conn.peer)) count(); };
+        conn.on('close', drop); call.on('close', drop); call.on('error', drop);
+      });
+    });
+    peer.on('disconnected', () => { if (peer && !peer.destroyed) peer.reconnect(); }); // keep the room reachable after a signalling blip
+    peer.on('error', e => status('Error: ' + e.type));
+  };
+
+  function stop() {
+    stream && stream.getTracks().forEach(t => t.stop());
+    peer && peer.destroy(); // closes every viewer connection
+    viewers.clear(); stream = peer = null;
+    $('preview').style.display = 'none'; $('linkRow').style.display = 'none';
+    $('startBtn').disabled = false; $('stopBtn').disabled = true;
+    wantAwake = false; if (wakeLock) wakeLock.release(); wakeLock = null;
+    status('Stopped.');
+  }
+  $('stopBtn').onclick = stop;
+  $('copyBtn').onclick = async () => {
+    try { await navigator.clipboard.writeText($('link').value); $('copyBtn').textContent = 'Copied'; }
+    catch { $('link').select(); }
+    setTimeout(() => $('copyBtn').textContent = 'Copy link', 1500);
+  };
+  $('shareBtn').onclick = () => navigator.share({ title: 'Watch with me', url: $('link').value }).catch(() => {});
+}
+
+function viewer(roomId) {
+  $('hostView').style.display = 'none'; $('stage').style.display = 'block';
+  const video = $('remote'), vs = t => { $('vstatus').textContent = t; $('vstatus').style.display = t ? 'block' : 'none'; };
+  const hostId = PREFIX + roomId.replace(/[^0-9a-z]/gi, '');
+  let peer, retry;
+
+  function join() {
+    peer && peer.destroy();
+    peer = new Peer(ICE);
+    peer.on('open', () => {
+      const conn = peer.connect(hostId, { reliable: true });
+      conn.on('close', ended);
+    });
+    peer.on('call', call => {
+      call.answer();
+      call.on('stream', s => {
+        video.srcObject = s; vs('');
+        video.muted = false;
+        video.play().catch(() => { $('tap').style.display = 'flex'; }); // autoplay with sound blocked until a tap
+        keepAwake();
+      });
+      call.on('close', ended);
+    });
+    peer.on('error', e => {
+      if (e.type === 'peer-unavailable') vs('This share isn\'t live. Ask the host for a new link.');
+      else { vs('Connection lost. Reconnecting…'); clearTimeout(retry); retry = setTimeout(join, 3000); }
+    });
+  }
+  function ended() { video.srcObject = null; $('tap').style.display = 'none'; vs('The host stopped sharing.'); }
+
+  $('tapBtn').onclick = () => { $('tap').style.display = 'none'; video.play(); keepAwake(); };
+  $('fs').onclick = () => {
+    const el = $('stage');
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
+    else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen(); // iPhone Safari
+  };
+  join();
+}
+</script>
+</body>
+</html>
