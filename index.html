@@ -7,36 +7,69 @@
 <!-- shortcut: uses the free PeerJS cloud signalling server and Google STUN only; some mobile-data/strict networks need a TURN server, add one to ICE below if viewers stay on "Connecting" -->
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <style>
-  :root { color-scheme: dark; --bg:#0d0f12; --panel:#171a20; --line:#2a2f38; --text:#e8eaed; --muted:#9aa0a6; --accent:#4f8cff; }
+  :root { color-scheme: dark; --bg:#0d0f12; --panel:#171a20; --line:#2a2f38; --text:#e8eaed; --muted:#9aa0a6; --accent:#e50914; }
   * { box-sizing: border-box; }
   html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main { max-width:720px; margin:0 auto; padding:24px 16px; }
+  main, .narrow { max-width:720px; margin:0 auto; padding:24px 16px; }
   h1 { font-size:1.5rem; margin:0 0 4px; }
   p { color:var(--muted); margin:0 0 16px; }
   .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
-  button { font:inherit; border:0; border-radius:8px; padding:12px 18px; background:var(--accent); color:#fff; cursor:pointer; min-height:44px; }
-  button.secondary { background:#2a2f38; }
-  button:disabled { opacity:.5; cursor:default; }
+  button, .btn { font:inherit; border:0; border-radius:8px; padding:12px 18px; background:var(--accent); color:#fff; cursor:pointer; min-height:44px; display:inline-flex; align-items:center; }
+  button.secondary, .btn.secondary { background:#2a2f38; }
+  button:disabled, .btn.disabled { opacity:.5; cursor:default; pointer-events:none; }
   .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
-  input[readonly] { flex:1 1 240px; min-width:0; font:inherit; padding:10px; border-radius:8px; border:1px solid var(--line); background:#0d0f12; color:var(--text); }
-  #status { font-size:.95rem; color:var(--muted); margin-top:12px; }
+  label.field { display:block; margin-bottom:12px; color:var(--muted); font-size:.9rem; }
+  input[type=text], input[type=password], input[readonly] { display:block; width:100%; font:inherit; padding:10px; border-radius:8px; border:1px solid var(--line); background:#0d0f12; color:var(--text); margin-top:4px; }
+  .row input[readonly] { flex:1 1 240px; width:auto; margin:0; }
+  .check { color:var(--muted); font-size:.9rem; display:flex; gap:6px; align-items:center; margin-bottom:12px; }
+  #status, #joinErr { font-size:.95rem; color:var(--muted); margin-top:12px; }
+  #joinErr { color:#ff8a80; }
   ol { color:var(--muted); padding-left:20px; margin:8px 0 0; }
-  #stage { position:fixed; inset:0; background:#000; display:none; }
+  #preview, #player { width:100%; border-radius:8px; background:#000; margin-top:12px; display:none; }
+
+  /* chat */
+  #chat { display:flex; flex-direction:column; min-height:0; }
+  #msgs { flex:1; overflow-y:auto; min-height:120px; max-height:260px; font-size:.95rem; padding:4px 0; }
+  .msg { padding:3px 0; word-wrap:break-word; }
+  .msg b { color:#fff; }
+  .msg.sys { color:var(--muted); font-style:italic; font-size:.85rem; }
+  #chatForm { display:flex; gap:8px; margin-top:8px; }
+  #chatForm input { margin:0; flex:1; }
+
+  /* viewer stage */
+  #stage { position:fixed; inset:0; background:#000; display:none; overflow:hidden; }
   #stage video { width:100%; height:100%; object-fit:contain; background:#000; }
-  #tap { position:absolute; inset:0; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,.6); }
-  #fs { position:absolute; right:12px; bottom:calc(12px + env(safe-area-inset-bottom)); opacity:.7; }
   #vstatus { position:absolute; left:0; right:0; top:40%; text-align:center; color:var(--muted); padding:0 16px; }
-  #preview { width:100%; border-radius:8px; background:#000; margin-top:12px; display:none; }
+  #tap { position:absolute; inset:0; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,.6); z-index:3; }
+  #bar { position:absolute; left:0; right:0; bottom:0; padding:12px 12px calc(12px + env(safe-area-inset-bottom)); background:linear-gradient(transparent, rgba(0,0,0,.85)); display:flex; gap:8px; align-items:center; transition:opacity .3s; z-index:2; }
+  #bar button { background:rgba(255,255,255,.12); padding:8px 12px; }
+  #bar button.new { background:var(--accent); }
+  #seek { flex:1; min-width:60px; accent-color:var(--accent); }
+  #time { font-variant-numeric:tabular-nums; font-size:.85rem; color:#ddd; white-space:nowrap; }
+  #stage.idle #bar { opacity:0; }
+  #stage.idle { cursor:none; }
+  .fileonly { display:none; }
+  #stage.file .fileonly { display:inline-flex; }
+  #stage.file #seek.fileonly { display:block; }
+  #stage #chat { position:absolute; top:0; right:0; bottom:72px; width:min(340px, 100%); background:rgba(16,18,22,.92); padding:12px; display:none; z-index:2; }
+  #stage.chatopen #chat { display:flex; }
+  #stage #msgs { max-height:none; }
+  @media (max-width:600px) { #stage #chat { top:auto; height:45%; width:100%; } }
 </style>
 </head>
 <body>
 <main id="hostView">
   <h1>Watch Together</h1>
-  <p>Share a tab or your screen, with sound, to anyone with the link. Viewers don't need an account.</p>
+  <p>Stream a video file or a tab, with sound, to people with the link and password.</p>
 
   <div class="card">
+    <label class="field">Room password (viewers must enter it)
+      <input id="pw" type="password" autocomplete="new-password" minlength="4">
+    </label>
+    <label class="check"><input id="remember" type="checkbox" checked> Remember on this device</label>
     <div class="row">
-      <button id="startBtn">Start sharing</button>
+      <label class="btn" id="fileBtn">Play a video file<input id="fileIn" type="file" accept="video/*" hidden></label>
+      <button id="screenBtn" class="secondary">Share a tab or screen</button>
       <button id="stopBtn" class="secondary" disabled>Stop</button>
     </div>
     <div class="row" id="linkRow" style="display:none;margin-top:12px">
@@ -46,24 +79,52 @@
     </div>
     <div id="status" role="status">Not sharing.</div>
     <video id="preview" muted playsinline autoplay></video>
+    <video id="player" playsinline controls></video>
   </div>
 
+  <div class="card" id="hostChat" style="display:none"></div>
+
   <div class="card">
-    <strong>For sound</strong>
+    <strong>Tips</strong>
     <ol>
-      <li>Use Chrome or Edge on a laptop or desktop to host.</li>
-      <li>In the picker, choose a <b>Chrome tab</b> (or <b>Entire screen</b> on Windows).</li>
-      <li>Turn on <b>Share tab audio</b> / <b>Share system audio</b>.</li>
+      <li><b>Play a video file</b>: viewers can pause, play and skip.</li>
+      <li><b>Share a tab or screen</b>: only you control playback. Turn on <b>Share tab audio</b> for sound.</li>
+      <li>Host from Chrome or Edge on a laptop or desktop. Phones and tablets can watch.</li>
     </ol>
-    <p style="margin:12px 0 0">Phones and tablets can watch, but mobile browsers can't host. DRM-protected streaming services show black: that's their copy protection.</p>
+    <p style="margin:12px 0 0">Chat is temporary: nothing is saved, and messages are gone when the page closes. DRM-protected streaming services show black.</p>
   </div>
 </main>
+
+<div id="joinView" class="narrow" style="display:none">
+  <h1>Watch Together</h1>
+  <p>Enter the room password to join.</p>
+  <form class="card" id="joinForm">
+    <label class="field">Your name<input id="vname" type="text" maxlength="30" autocomplete="nickname"></label>
+    <label class="field">Password<input id="vpw" type="password" required autocomplete="current-password"></label>
+    <button id="joinBtn">Join</button>
+    <div id="joinErr" role="alert"></div>
+  </form>
+</div>
 
 <div id="stage">
   <video id="remote" playsinline autoplay></video>
   <div id="vstatus">Connecting…</div>
   <div id="tap"><button id="tapBtn">Tap to watch with sound</button></div>
-  <button id="fs" class="secondary" aria-label="Full screen">⛶</button>
+  <div id="bar">
+    <button id="pp" class="fileonly" aria-label="Play or pause">⏯</button>
+    <button id="back" class="fileonly" aria-label="Back 10 seconds">⟲10</button>
+    <button id="fwd" class="fileonly" aria-label="Forward 10 seconds">10⟳</button>
+    <input id="seek" class="fileonly" type="range" min="0" max="0" step="0.1" value="0" aria-label="Seek">
+    <span id="time" class="fileonly"></span>
+    <span style="flex:1"></span>
+    <button id="chatBtn" aria-label="Chat">💬</button>
+    <button id="fs" aria-label="Full screen">⛶</button>
+  </div>
+</div>
+
+<div id="chat">
+  <div id="msgs" aria-live="polite"></div>
+  <form id="chatForm"><input id="chatIn" type="text" maxlength="500" placeholder="Message…" autocomplete="off" aria-label="Chat message"><button>Send</button></form>
 </div>
 
 <script>
@@ -71,6 +132,7 @@ const ICE = { config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, {
 const PREFIX = 'wt-';
 const $ = id => document.getElementById(id);
 const room = new URLSearchParams(location.search).get('room');
+const fmt = t => { t = Math.max(0, t || 0); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = String(Math.floor(t % 60)).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`; };
 
 // Keep the screen awake for the whole session; the lock drops when the tab hides, so re-take it on return.
 let wakeLock = null, wantAwake = false;
@@ -80,59 +142,157 @@ async function keepAwake() {
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wantAwake) keepAwake(); });
 
+// Chat lives only in page memory: nothing is stored, so it vanishes when the page closes.
+let sendChat = () => {}, onNewMsg = () => {};
+function addMsg(from, text, sys) {
+  const d = document.createElement('div');
+  d.className = sys ? 'msg sys' : 'msg';
+  if (!sys) { const b = document.createElement('b'); b.textContent = from + ': '; d.append(b); }
+  d.append(document.createTextNode(text)); // textContent only: chat text never becomes HTML
+  $('msgs').append(d);
+  while ($('msgs').children.length > 200) $('msgs').firstChild.remove();
+  $('msgs').scrollTop = $('msgs').scrollHeight;
+  onNewMsg();
+}
+$('chatForm').onsubmit = e => {
+  e.preventDefault();
+  const t = $('chatIn').value.trim().slice(0, 500);
+  if (t) { $('chatIn').value = ''; sendChat(t); }
+};
+
 room ? viewer(room) : host();
 
 function host() {
-  let peer, stream;
-  const viewers = new Map(); // viewer peer id -> MediaConnection
+  let peer = null, stream = null, mode = null, password = '', objUrl = null, lastTick = 0;
+  const viewers = new Map(); // viewer peer id -> { conn, call, name }
+  const player = $('player');
   const status = t => $('status').textContent = t;
-  const count = () => status(`Sharing live · ${viewers.size} watching`);
+  const count = () => status(`Live · ${viewers.size} watching`);
+  const broadcast = msg => viewers.forEach(v => v.conn.open && v.conn.send(msg));
+  const sys = text => { addMsg('', text, true); broadcast({ type: 'sys', text }); };
+  const state = () => ({ type: 'state', t: player.currentTime, d: isFinite(player.duration) ? player.duration : 0, paused: player.paused });
+  $('pw').value = localStorage.getItem('wt-pw') || '';
+  $('hostChat').append($('chat'));
+  sendChat = t => { addMsg('You', t); broadcast({ type: 'chat', from: 'Host', text: t }); };
 
-  $('startBtn').onclick = async () => {
+  function checkPw() {
+    password = $('pw').value;
+    if (password.length < 4) { status('Set a room password first (4 or more characters).'); $('pw').focus(); return false; }
+    // Saved only in this browser, never in the page source.
+    $('remember').checked ? localStorage.setItem('wt-pw', password) : localStorage.removeItem('wt-pw');
+    return true;
+  }
+
+  $('screenBtn').onclick = async () => {
+    if (!checkPw()) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia)
       return status('This browser can\'t share its screen. Host from Chrome or Edge on a laptop or desktop.');
+    let s;
     try {
-      stream = await navigator.mediaDevices.getDisplayMedia({
+      s = await navigator.mediaDevices.getDisplayMedia({
         video: { frameRate: 30 },
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
         systemAudio: 'include', selfBrowserSurface: 'exclude'
       });
-    } catch (e) { return status('Sharing cancelled.'); }
+    } catch { return status('Sharing cancelled.'); }
+    $('preview').srcObject = s; $('preview').style.display = 'block';
+    s.getVideoTracks()[0].addEventListener('ended', stop);
+    goLive(s, 'screen');
+  };
 
-    $('preview').srcObject = stream; $('preview').style.display = 'block';
-    stream.getVideoTracks()[0].addEventListener('ended', stop);
-    $('startBtn').disabled = true; $('stopBtn').disabled = false;
+  $('fileIn').onchange = async () => {
+    const f = $('fileIn').files[0];
+    $('fileIn').value = '';
+    if (!f || !checkPw()) return;
+    objUrl = URL.createObjectURL(f);
+    player.src = objUrl; player.style.display = 'block';
+    try { await player.play(); } catch { return status('This file can\'t be played in the browser. Try an MP4 or WebM.'); }
+    const s = player.captureStream ? player.captureStream() : player.mozCaptureStream && player.mozCaptureStream();
+    if (!s) return status('This browser can\'t stream a file. Use Chrome or Edge.');
+    goLive(s, 'file');
+  };
+
+  // Viewers see the host's own pauses and seeks too.
+  ['play', 'pause', 'seeked', 'durationchange'].forEach(ev => player.addEventListener(ev, () => mode === 'file' && broadcast(state())));
+  player.addEventListener('timeupdate', () => { if (mode === 'file' && Date.now() - lastTick > 1000) { lastTick = Date.now(); broadcast(state()); } });
+
+  function goLive(s, m) {
+    stream = s; mode = m;
+    $('fileBtn').classList.add('disabled'); $('screenBtn').disabled = true; $('stopBtn').disabled = false; $('pw').disabled = true;
+    $('hostChat').style.display = 'block';
     keepAwake();
     status('Creating link…');
 
     const id = PREFIX + crypto.getRandomValues(new Uint32Array(2)).join('').slice(0, 12);
     peer = new Peer(id, ICE);
     peer.on('open', () => {
-      const url = location.origin + location.pathname + '?room=' + id.slice(PREFIX.length);
-      $('link').value = url; $('linkRow').style.display = 'flex';
+      $('link').value = location.origin + location.pathname + '?room=' + id.slice(PREFIX.length);
+      $('linkRow').style.display = 'flex';
       $('shareBtn').hidden = !navigator.share;
-      stream.getAudioTracks().length ? count()
-        : status('Live, but no sound captured. Stop, then pick a tab and turn on "Share tab audio".');
+      if (m === 'screen' && !s.getAudioTracks().length) status('Live, but no sound captured. Stop, then pick a tab and turn on "Share tab audio".');
+      else count();
     });
-    // Viewer opens a data connection; host answers by calling it with the stream.
+    // A viewer gets no video until it sends the right password over the encrypted data channel.
     peer.on('connection', conn => {
-      conn.on('open', () => {
-        const call = peer.call(conn.peer, stream);
-        viewers.set(conn.peer, call); count();
-        const drop = () => { if (viewers.delete(conn.peer)) count(); };
-        conn.on('close', drop); call.on('close', drop); call.on('error', drop);
+      let authed = false;
+      const timer = setTimeout(() => { if (!authed) conn.close(); }, 15000);
+      conn.on('data', msg => {
+        if (!msg || typeof msg !== 'object') return;
+        if (!authed) {
+          if (msg.type === 'auth' && msg.pw === password) {
+            authed = true; clearTimeout(timer);
+            const name = String(msg.name || '').trim().slice(0, 30) || 'Guest';
+            const call = peer.call(conn.peer, stream);
+            viewers.set(conn.peer, { conn, call, name });
+            call.on('close', () => drop(conn.peer));
+            conn.send({ type: 'ok', mode });
+            if (mode === 'file') conn.send(state());
+            sys(`${name} joined`); count();
+          } else {
+            conn.send({ type: 'denied' });
+            setTimeout(() => conn.close(), 300);
+          }
+          return;
+        }
+        const v = viewers.get(conn.peer);
+        if (!v) return;
+        if (msg.type === 'chat') {
+          const text = String(msg.text || '').trim().slice(0, 500);
+          if (text) { addMsg(v.name, text); broadcast({ type: 'chat', from: v.name, text }); }
+        } else if (msg.type === 'ctl' && mode === 'file') control(msg, v.name);
       });
+      conn.on('close', () => { clearTimeout(timer); drop(conn.peer); });
     });
     peer.on('disconnected', () => { if (peer && !peer.destroyed) peer.reconnect(); }); // keep the room reachable after a signalling blip
     peer.on('error', e => status('Error: ' + e.type));
-  };
+  }
+
+  function control(msg, name) {
+    if (msg.action === 'toggle') {
+      if (player.paused) { player.play().catch(() => {}); sys(`${name} pressed play`); }
+      else { player.pause(); sys(`${name} paused`); }
+    } else if (msg.action === 'seek') {
+      const t = Math.max(0, Math.min(Number(msg.t) || 0, isFinite(player.duration) ? player.duration : 0));
+      player.currentTime = t; sys(`${name} skipped to ${fmt(t)}`);
+    }
+  }
+
+  function drop(id) {
+    const v = viewers.get(id);
+    if (!v) return;
+    viewers.delete(id); v.call.close();
+    sys(`${v.name} left`); count();
+  }
 
   function stop() {
-    stream && stream.getTracks().forEach(t => t.stop());
+    if (mode === 'screen') stream.getTracks().forEach(t => t.stop());
     peer && peer.destroy(); // closes every viewer connection
-    viewers.clear(); stream = peer = null;
-    $('preview').style.display = 'none'; $('linkRow').style.display = 'none';
-    $('startBtn').disabled = false; $('stopBtn').disabled = true;
+    viewers.clear(); stream = peer = mode = null;
+    player.pause(); player.removeAttribute('src'); player.load(); player.style.display = 'none';
+    if (objUrl) { URL.revokeObjectURL(objUrl); objUrl = null; }
+    $('preview').srcObject = null; $('preview').style.display = 'none'; $('linkRow').style.display = 'none';
+    $('fileBtn').classList.remove('disabled'); $('screenBtn').disabled = false; $('stopBtn').disabled = true; $('pw').disabled = false;
+    $('hostChat').style.display = 'none'; $('msgs').replaceChildren();
     wantAwake = false; if (wakeLock) wakeLock.release(); wakeLock = null;
     status('Stopped.');
   }
@@ -146,18 +306,35 @@ function host() {
 }
 
 function viewer(roomId) {
-  $('hostView').style.display = 'none'; $('stage').style.display = 'block';
-  const video = $('remote'), vs = t => { $('vstatus').textContent = t; $('vstatus').style.display = t ? 'block' : 'none'; };
+  const stage = $('stage'), video = $('remote'), seek = $('seek');
+  const vs = t => { $('vstatus').textContent = t; $('vstatus').style.display = t ? 'block' : 'none'; };
   const hostId = PREFIX + roomId.replace(/[^0-9a-z]/gi, '');
-  let peer, retry;
+  let peer, conn, joined = false, retry, dragging = false;
+  let st = { t: 0, d: 0, paused: true, at: 0 };
+  $('joinView').style.display = 'block';
+  $('vname').value = localStorage.getItem('wt-name') || '';
+  stage.append($('chat'));
+  sendChat = t => conn && conn.open && conn.send({ type: 'chat', text: t });
+  onNewMsg = () => { if (!stage.classList.contains('chatopen')) $('chatBtn').classList.add('new'); };
+  const send = msg => conn && conn.open && conn.send(msg);
+
+  $('joinForm').onsubmit = e => {
+    e.preventDefault();
+    localStorage.setItem('wt-name', $('vname').value.trim());
+    $('joinBtn').disabled = true; $('joinErr').textContent = 'Connecting…';
+    join();
+  };
 
   function join() {
     peer && peer.destroy();
     peer = new Peer(ICE);
     peer.on('open', () => {
-      const conn = peer.connect(hostId, { reliable: true });
-      conn.on('close', ended);
+      conn = peer.connect(hostId, { reliable: true });
+      conn.on('open', () => send({ type: 'auth', pw: $('vpw').value, name: $('vname').value.trim() }));
+      conn.on('data', onData);
+      conn.on('close', () => { if (joined) ended(); });
     });
+    // Host only calls after the password checks out.
     peer.on('call', call => {
       call.answer();
       call.on('stream', s => {
@@ -166,23 +343,69 @@ function viewer(roomId) {
         video.play().catch(() => { $('tap').style.display = 'flex'; }); // autoplay with sound blocked until a tap
         keepAwake();
       });
-      call.on('close', ended);
+      call.on('close', () => { if (joined) ended(); });
     });
     peer.on('error', e => {
-      if (e.type === 'peer-unavailable') vs('This share isn\'t live. Ask the host for a new link.');
-      else { vs('Connection lost. Reconnecting…'); clearTimeout(retry); retry = setTimeout(join, 3000); }
+      if (e.type === 'peer-unavailable') {
+        joined ? vs('The host stopped sharing.') : ($('joinErr').textContent = 'This share isn\'t live. Ask the host for a new link.');
+        $('joinBtn').disabled = false;
+      } else if (joined) { vs('Connection lost. Reconnecting…'); clearTimeout(retry); retry = setTimeout(join, 3000); }
+      else { $('joinErr').textContent = 'Couldn\'t connect. Try again.'; $('joinBtn').disabled = false; }
     });
   }
-  function ended() { video.srcObject = null; $('tap').style.display = 'none'; vs('The host stopped sharing.'); }
 
+  function onData(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'denied') { $('joinErr').textContent = 'Wrong password.'; $('joinBtn').disabled = false; $('vpw').select(); peer.destroy(); }
+    else if (msg.type === 'ok') {
+      if (!joined) { joined = true; $('joinView').style.display = 'none'; stage.style.display = 'block'; poke(); }
+      stage.classList.toggle('file', msg.mode === 'file');
+    }
+    else if (msg.type === 'chat') addMsg(String(msg.from), String(msg.text));
+    else if (msg.type === 'sys') addMsg('', String(msg.text), true);
+    else if (msg.type === 'state') { st = { t: +msg.t || 0, d: +msg.d || 0, paused: !!msg.paused, at: performance.now() }; render(); }
+  }
+
+  function ended() {
+    joined = false; video.srcObject = null; $('tap').style.display = 'none';
+    vs('The host stopped sharing.');
+  }
+
+  // Estimate the host's position between state updates so the seek bar moves smoothly.
+  function render() {
+    const cur = st.paused ? st.t : Math.min(st.d || Infinity, st.t + (performance.now() - st.at) / 1000);
+    seek.max = st.d;
+    if (!dragging) seek.value = cur;
+    $('time').textContent = `${fmt(dragging ? +seek.value : cur)} / ${fmt(st.d)}`;
+    $('pp').textContent = st.paused ? '▶' : '⏸';
+  }
+  setInterval(render, 500);
+
+  $('pp').onclick = () => send({ type: 'ctl', action: 'toggle' });
+  const cur = () => st.paused ? st.t : st.t + (performance.now() - st.at) / 1000;
+  $('back').onclick = () => send({ type: 'ctl', action: 'seek', t: cur() - 10 });
+  $('fwd').onclick = () => send({ type: 'ctl', action: 'seek', t: cur() + 10 });
+  seek.oninput = () => { dragging = true; render(); };
+  seek.onchange = () => { dragging = false; send({ type: 'ctl', action: 'seek', t: +seek.value }); };
+
+  $('chatBtn').onclick = () => {
+    stage.classList.toggle('chatopen'); $('chatBtn').classList.remove('new');
+    if (stage.classList.contains('chatopen')) $('chatIn').focus();
+  };
   $('tapBtn').onclick = () => { $('tap').style.display = 'none'; video.play(); keepAwake(); };
   $('fs').onclick = () => {
-    const el = $('stage');
     if (document.fullscreenElement) document.exitFullscreen();
-    else if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
+    else if (stage.requestFullscreen) stage.requestFullscreen().catch(() => {});
     else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen(); // iPhone Safari
   };
-  join();
+
+  // Netflix-style: controls fade after 3s idle, unless the chat is open.
+  let idleTimer;
+  function poke() {
+    stage.classList.remove('idle'); clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => { if (!stage.classList.contains('chatopen')) stage.classList.add('idle'); }, 3000);
+  }
+  ['mousemove', 'touchstart', 'keydown'].forEach(ev => stage.addEventListener(ev, poke, { passive: true }));
 }
 </script>
 </body>
